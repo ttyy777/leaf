@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#060b18">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>BOT</title>
+<link rel="icon" href="data:,">
+<style>
+html { background: #060b18; color: #e8f0ff; font: 16px/1.9 system-ui, sans-serif; }
+#gate { margin: 0; min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 24px; box-sizing: border-box; text-align: center; }
+#gate button { font: inherit; color: inherit; min-height: 48px; padding: 0 28px; border: 1px solid #2a3b5f; border-radius: 14px; background: #101c36; }
+</style>
+</head>
+<body>
+<main id="gate" role="status"></main>
+<script>
+(() => {
+  const gate = document.getElementById("gate"), word = /^#([\w-]{22})(?=[.?&]|$)/.exec(location.hash)?.[1];
+  const line = text => { const p = document.createElement("p"); p.textContent = text; p.style.margin = 0; return p; };
+  const closed = () => gate.replaceChildren(line("このページは、テレグラムのBOTのボタンから開いてください。"));
+  const again = text => { const b = document.createElement("button"); b.textContent = "もう一度"; b.onclick = () => location.reload(); gate.replaceChildren(line(text), b); };
+
+  const telegram = () => new Promise(done => {
+    const s = document.createElement("script"), clock = setTimeout(done, 6000);
+    s.src = "https://telegram.org/js/telegram-web-app.js"; s.onload = s.onerror = () => { clearTimeout(clock); done(); };
+    document.head.append(s);
+  }).then(() => { try { for (const k of Object.keys(sessionStorage)) if (sessionStorage[k].includes(word)) sessionStorage.removeItem(k); } catch { } });
+  const module = text => URL.createObjectURL(new Blob([text], {type: "text/javascript"}));
+
+  async function read() {
+    const stop = new AbortController(), clock = setTimeout(() => stop.abort(), 45000), r = await fetch("app.bin", {cache: "no-cache", signal: stop.signal});
+    if (!r.ok) throw new Error("app.bin " + r.status);
+    const b = await r.arrayBuffer(), raw = Uint8Array.from(atob(word.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+    clearTimeout(clock);
+    let open;
+    try { open = await crypto.subtle.decrypt({name: "AES-GCM", iv: b.slice(0, 12)}, await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]), b.slice(12)); } catch { return null; }
+    return JSON.parse(await new Response(new Blob([open]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  }
+
+  function start({html, css, js, worker, names}) {
+    const place = {base: new URL("data/", location.href).href, key: word, names}, made = {};
+    for (const n of worker) made[n] = module((n === "files.js" ? `globalThis.PLACE = ${JSON.stringify(place)};\n` : "") + js[n].replace(/"in\/(\w+\.js)"/g, (_, m) => `"${made[m]}"`));
+    globalThis.PLACE = {...place, worker: made["worker.js"]};
+    const map = document.createElement("script"), style = document.createElement("style"), page = new DOMParser().parseFromString(html, "text/html");
+    map.type = "importmap"; map.textContent = JSON.stringify({imports: Object.fromEntries(Object.entries(js).map(([n, text]) => ["in/" + n, module(text)]))});
+    style.textContent = css;
+    document.querySelector("style").replaceWith(style); document.head.append(map);
+    document.title = page.title; document.body.replaceWith(document.adoptNode(page.body));
+    return import("in/ui.js");
+  }
+
+  async function begin() {
+    if (!word) return closed();
+    gate.replaceChildren(line("開いています"));
+    const old = "この端末では開けませんでした。テレグラムとスマホを新しくしてから、もう一度お試しください。";
+    if (!globalThis.DecompressionStream || !globalThis.crypto?.subtle || HTMLScriptElement.supports?.("importmap") === false) return again(old);
+    let app;
+    try { [app] = await Promise.all([read(), telegram()]); } catch (e) { console.warn(e); return again("読み込めませんでした。通信を確かめて、もう一度お試しください。"); }
+    if (!app) return closed();
+    try { await start(app); } catch (e) { console.error(e); document.body.replaceChildren(gate); again(old); }
+  }
+  begin();
+})();
+</script>
+</body>
+</html>
